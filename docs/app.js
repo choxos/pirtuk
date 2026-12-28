@@ -120,6 +120,28 @@ const colors = [
   ["#64537d", "#fff4ff"], ["#d5e7b5", "#233c2c"], ["#f0d495", "#452d18"],
   ["#587463", "#fffdf2"], ["#a5c7c7", "#16383f"], ["#483c52", "#f7eef5"],
 ];
+const creditLabels = {
+  authors: "نووسەر", translators: "وەرگێڕ", editors: "دەستکاریکەر", publisher: "بڵاوکەرەوە", year: "ساڵ",
+};
+const personURL = name => BASE + "?view=author&name=" + encodeURIComponent(name);
+function valuesFor(book, field) {
+  return Array.isArray(book[field]) ? book[field] : book[field] ? [book[field]] : [];
+}
+function appendCredits(target, book, compact = false) {
+  const list = node("dl", compact ? "card-credits" : "book-credits");
+  for (const [key, label] of Object.entries(creditLabels)) {
+    const values = valuesFor(book, key);
+    if (!values.length) continue;
+    const detail = node("dd");
+    for (const value of values) {
+      const item = key === "authors" ? link(value, personURL(value), "author-link") : node("span", "", numbers(value));
+      item.dir = "auto";
+      detail.append(item);
+    }
+    list.append(node("dt", "", label), detail);
+  }
+  if (list.childElementCount) target.append(list);
+}
 function cover(book, labels) {
   const el = node("span", "cover");
   el.setAttribute("aria-hidden", "true");
@@ -130,11 +152,20 @@ function cover(book, labels) {
   el.dataset.pattern = (hash >>> 8) % 3;
   const title = node("span", "cover-title", numbers(book.title));
   title.dir = "auto";
-  el.append(title, node("span", "cover-meta", labels[book.tags?.[0]] || "پەرتووک"));
+  const credits = node("span", "cover-credits");
+  for (const key of ["authors", "translators", "editors", "publisher", "year"]) {
+    const values = valuesFor(book, key);
+    if (!values.length) continue;
+    const credit = node("span", "", numbers(values.join("، ")));
+    credit.dir = "auto";
+    credits.append(credit);
+  }
+  el.append(title, credits.childElementCount ? credits : node("span", "cover-meta", labels[book.tags?.[0]] || "پەرتووک"));
   return el;
 }
 function card(book, labels) {
-  const a = link("", privateID.test(book.id) ? localURL(book.id) : bookURL(book.id), "card");
+  const article = node("article", "card");
+  const a = link("", privateID.test(book.id) ? localURL(book.id) : bookURL(book.id), "card-link");
   const title = node("span", "card-title", numbers(book.title));
   title.dir = "auto";
   a.append(cover(book, labels), title);
@@ -146,7 +177,9 @@ function card(book, labels) {
     a.append(node("span", "pending-mark", "دەق لە ئامادەکردندایە"));
   }
   a.title = numbers(book.title);
-  return a;
+  article.append(a);
+  appendCredits(article, book, true);
+  return article;
 }
 function grid(books, labels) {
   const content = node("div", "grid");
@@ -266,22 +299,26 @@ function readableCheckbox(checked, change) {
   return { input, wrapper };
 }
 
-function search(data) {
-  main.append(node("h1", "", "گەڕان"));
+function search(data, author = "") {
+  const heading = node("h1", "", author || "گەڕان");
+  heading.dir = "auto";
+  main.append(heading);
   const input = node("input");
   input.type = "search";
   input.placeholder = "بۆ نموونە، مێژوو";
   input.maxLength = 200;
-  const wrapper = field("ناونیشانی کتێب", input);
+  const label = "ناونیشان، نووسەر، وەرگێڕ یان بڵاوکەرەوە";
+  const wrapper = field(label, input);
   wrapper.classList.add("search-box");
-  const status = node("p", "count", "ناونیشانێک بنووسە.");
+  const status = node("p", "count", "ناونیشان یان ناوێک بنووسە.");
   status.setAttribute("role", "status");
   const results = node("div");
   const toggle = readableCheckbox(false, () => {
     clearTimeout(timer);
     send(1);
   });
-  main.append(wrapper, toggle.wrapper, status, results);
+  if (!author) main.append(wrapper, toggle.wrapper);
+  main.append(status, results);
   let worker, timer;
   let request = 0;
   let page = 1;
@@ -289,9 +326,9 @@ function search(data) {
   function send(number, restoreFocus = false) {
     page = number;
     focusPage = restoreFocus;
-    if (!input.value.trim() && !toggle.input.checked) {
+    if (!author && !input.value.trim() && !toggle.input.checked) {
       request++;
-      status.textContent = "ناونیشانێک بنووسە.";
+      status.textContent = "ناونیشان یان ناوێک بنووسە.";
       results.replaceChildren();
       return;
     }
@@ -305,16 +342,17 @@ function search(data) {
       }
       status.textContent = reply.count ? readCount(reply.count) : "هیچ کتێبێک نەدۆزرایەوە.";
       results.replaceChildren(grid(reply.books, labels(data)), paginator(page, reply.count, next => send(next, true)));
-      if (focusPage) results.querySelector(".card")?.focus();
+      if (focusPage) results.querySelector(".card-link")?.focus();
     };
     status.textContent = "لە گەڕاندایە…";
-    worker.postMessage({ request: ++request, query: input.value.trim(), readable: toggle.input.checked, page, limit: size });
+    worker.postMessage({ request: ++request, query: input.value.trim(), author, readable: toggle.input.checked, page, limit: size });
   }
   input.addEventListener("input", () => {
     request++;
     clearTimeout(timer);
     timer = setTimeout(() => send(1), 160);
   });
+  if (author) send(1);
 }
 
 function filePicker(accept) {
@@ -459,8 +497,8 @@ async function sheet(book, data) {
   const tags = node("div", "tags");
   for (const tag of book.tags) if (names[tag]) tags.append(node("span", "tag", names[tag]));
   copy.append(tags);
-  if (book.author && book.author !== "unknown") copy.append(node("p", "muted", numbers(book.author)));
-  if (book.year && book.year !== "unknown") copy.append(node("p", "muted", numbers(book.year)));
+  if (isPrivate && book.author) copy.append(node("p", "muted", numbers(book.author)));
+  appendCredits(copy, book);
   if (book.description) copy.append(node("p", "", book.description));
   if (book.read && book.id !== "guide") copy.append(node("p", "muted",
     "دەقەکە بە مۆڵەت بڵاو کراوەتەوە. بە ئامێر لەسەر وێنەی پەڕەکان نووسراوەتەوە و لەوانەیە هەڵەی تێدا بێت."));
@@ -555,11 +593,12 @@ async function start() {
     return;
   }
   const selected = query.get("view");
-  const view = ["all", "library", "search"].includes(selected) ? selected : "home";
+  const author = selected === "author" ? (query.get("name") || "").trim().slice(0, 300) : "";
+  const view = author ? "search" : ["all", "library", "search"].includes(selected) ? selected : "home";
   document.querySelector('[data-view="' + view + '"]').setAttribute("aria-current", "page");
   homeData = await fetchJSON("data/home.json").catch(() => null);
   if (view === "library") await library(homeData);
-  else if (view === "search") search(homeData);
+  else if (author || view === "search") search(homeData, author);
   else if (!homeData) main.append(node("p", "", errorText));
   else if (view === "all") await all(homeData);
   else home(homeData);

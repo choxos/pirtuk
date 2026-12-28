@@ -20,3 +20,17 @@ Keep OCR outside the repository in `group/category/Title [ID].txt`. Each page st
 Texts are published with permission, as confirmed by the maintainer. Transcriptions are machine produced and may contain errors. A rights holder can [open a GitHub issue](https://github.com/choxos/pirtuk/issues/new) with the book link or ID to request removal. Add the ID, reason, and date in `YYYY-MM-DD` format to `blocked.tsv` and rebuild to remove the EPUB. If the PDF is held, the catalog entry stays available. `rights.tsv` can record optional details by book, including author, year, a specific basis, and evidence.
 
 The MIT license covers the code only. It does not cover the catalog or book texts. Vazirmatn is distributed under the SIL Open Font License in `web/OFL.txt`.
+
+## Credits and scan marks
+
+`credits.tsv` records credits transcribed from the books. Separate multiple names with ` | `. Leave fields empty when the book does not identify them. Put a reviewed replacement row in `credits-overrides.tsv`. A replacement can deliberately clear a value. The author and year in `rights.tsv` take precedence.
+
+To extract credits for new books, supply the extraction command and model through arguments or environment variables, and keep the page evidence outside the repository.
+
+```sh
+python3 -B credits.py path/to/ocr/sorani --command "$PIRTUK_CREDITS_COMMAND" --model "$PIRTUK_CREDITS_MODEL" --report path/to/credits-evidence.jsonl
+```
+
+Review each result against its cited page. Only names present on the cited pages are accepted. The command stops when the shared quota is reached. Use `--workers 2` to run two calls at a time.
+
+`stamps.tsv` contains reviewed scan marks. The build removes matching lines and distinct edge fragments. It also excludes a reviewed standalone sharing card. Pass `--cleaning-report` with an output path outside the repository to log removals by book and page.

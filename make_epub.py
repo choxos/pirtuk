@@ -50,10 +50,17 @@ def cover_svg(book):
     color = palette[sum(map(ord, book["id"])) % len(palette)]
     title = book["title"]
     lines = textwrap.wrap(title, width=22, break_long_words=True)
-    if len(lines) > 7:
-        lines = [*lines[:6], lines[6].rstrip() + "…"]
+    credits = ["، ".join(book.get(field, ())) for field in ("authors", "translators", "editors")]
+    credits.extend(book.get(field, "") for field in ("publisher", "year"))
+    credits = [value for value in credits if value]
+    limit = 6 if credits else 7
+    if len(lines) > limit:
+        lines = [*lines[:limit - 1], lines[limit - 1].rstrip() + "…"]
     text = "".join(f'<text x="470" y="{175 + index * 64}">{escape(line)}</text>'
                    for index, line in enumerate(lines))
+    byline = "".join(f'<text x="470" y="{548 + index * 25}" font-size="19">'
+                     f'{escape(textwrap.shorten(value, width=41, placeholder="…"))}</text>'
+                     for index, value in enumerate(credits))
     return f'''{DECLARATION}<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 540 790" xml:lang="ckb">
 <title>{escape(title)}</title>
 <rect width="540" height="790" fill="{color}"/>
@@ -61,7 +68,7 @@ def cover_svg(book):
 <circle cx="74" cy="746" r="208" fill="none" stroke="#d5e7b5" stroke-opacity=".24"/>
 <circle cx="74" cy="746" r="240" fill="none" stroke="#d5e7b5" stroke-opacity=".24"/>
 <g fill="#fffdf2" font-family="sans-serif" font-size="33" font-weight="bold" direction="rtl" unicode-bidi="embed" text-anchor="start">
-{text}<text x="470" y="739">پەرتووک</text></g>
+{text}{byline}<text x="470" y="739">پەرتووک</text></g>
 </svg>'''
 
 
@@ -93,7 +100,18 @@ def write_epub(path, book, sections, *, transcription=False):
             '<li><a epub:type="cover" href="cover.xhtml">بەرگ</a></li>'
             '<li><a epub:type="bodymatter" href="book.xhtml">دەقی کتێب</a></li></ol></nav>')
     metadata = []
-    for field, tag in (("author", "creator"), ("year", "date")):
+    people = (
+        ("creator", "aut", book.get("authors") or ([book["author"]] if book.get("author") else [])),
+        ("contributor", "trl", book.get("translators", [])),
+        ("contributor", "edt", book.get("editors", [])),
+    )
+    index = 0
+    for tag, role, values in people:
+        for value in values:
+            index += 1
+            metadata.append(f'<dc:{tag} id="credit-{index}">{escape(value)}</dc:{tag}>'
+                            f'<meta refines="#credit-{index}" property="role" scheme="marc:relators">{role}</meta>')
+    for field, tag in (("publisher", "publisher"), ("year", "date")):
         if (value := book.get(field)) and value != "unknown":
             metadata.append(f"<dc:{tag}>{escape(value)}</dc:{tag}>")
     if transcription:

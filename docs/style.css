@@ -51,8 +51,18 @@ h3{margin:0}
 .all-link{white-space:nowrap}
 .shelf-track{display:grid;grid-auto-flow:column;grid-auto-columns:clamp(104px,31vw,158px);gap:14px;overflow-x:auto;overscroll-behavior-inline:contain;padding:12px 3px 10px;scroll-snap-type:inline proximity;scrollbar-width:thin}
 .card{display:block;min-width:0;scroll-snap-align:start;border-radius:8px}
+.card-link{display:block;min-width:0}
 .card:hover .card-title{text-decoration:underline;text-underline-offset:4px}
 .card-title{font-size:.91rem;font-weight:690;line-height:1.55;margin-top:8px;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}
+.card-credits,.book-credits{margin:.45rem 0;display:grid;grid-template-columns:max-content minmax(0,1fr);gap:2px 6px}
+.card-credits{color:var(--mute);font-size:.66rem;align-items:center}
+.card-credits dd,.book-credits dd{margin:0;min-width:0}
+.card-credits dd>*{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.author-link{color:var(--accent);display:inline-flex;min-height:44px;min-width:44px;align-items:center;text-decoration:underline;text-underline-offset:3px}
+.card-credits .author-link{display:block;line-height:44px;max-width:100%}
+.book-credits{column-gap:12px;align-items:center}
+.book-credits dt{color:var(--mute);font-size:.86rem}
+.book-credits dd{display:flex;flex-wrap:wrap;gap:0 .5rem;overflow-wrap:anywhere}
 .readable-mark{display:inline-flex;align-items:center;gap:4px;padding:2px 5px;margin-top:4px;border-radius:5px;background:var(--wash);color:var(--accent);font-size:.67rem;font-weight:700}
 .readable-mark .icon{width:14px;height:14px}
 .pending-mark{display:block;margin-top:4px;color:var(--mute);font-size:.67rem}
@@ -66,6 +76,9 @@ h3{margin:0}
 .cover[data-pattern="2"]::before{border-radius:48% 48% 4px 4px;inset:auto auto -9% -32%;transform:rotate(-32deg)}
 .cover-title{font-size:clamp(.74rem,15cqi,2rem);line-height:1.47;font-weight:780;overflow-wrap:anywhere;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:4;overflow:hidden}
 .cover-meta{font-size:clamp(.61rem,9.8cqi,.92rem);font-weight:650;width:fit-content;max-width:100%;border-top:1px solid;padding-block-start:.17em;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}
+.cover:has(.cover-credits) .cover-title{-webkit-line-clamp:3}
+.cover-credits{border-top:1px solid;padding-block-start:.2em;line-height:1.2;font-size:clamp(.49rem,9cqi,.88rem)}
+.cover-credits span{display:block;text-overflow:ellipsis;overflow:hidden;white-space:nowrap}
 .hero .cover{--cover:#e2edbd!important;--cover-ink:#184334!important}
 .hero .cover::before{box-shadow:0 0 0 7px #16413750,0 0 0 16px #16413732,0 0 0 25px #16413721}
 .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(116px,42%),1fr));gap:22px 15px;margin-top:16px}

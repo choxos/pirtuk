@@ -96,7 +96,9 @@ class BuildTests(unittest.TestCase):
             root = Path(folder).resolve()
             data = parse_ocr("=== page 1 ===\nکتێب & example\n\n| Topic | Count |\n| --- | --- |\n| Oat | 3 |"
                              "\n=== page 2 ===\n\n=== page 4 ===\nFourth.")
-            book = {"id": ID, "title": "کتێب & example", "author": "Example Author", "year": "2001"}
+            book = {"id": ID, "title": "کتێب & example", "authors": ["Example Author", "Second Author"],
+                    "translators": ["Example Translator"], "editors": ["Example Editor"],
+                    "publisher": "Example Press", "year": "2001"}
             left, right = root / "a.epub", root / "b.epub"
             self.assertEqual(write_epub(left, book, data, transcription=True),
                              write_epub(right, book, data, transcription=True))
@@ -113,6 +115,13 @@ class BuildTests(unittest.TestCase):
                 self.assertEqual(package.attrib["version"], "3.0")
                 self.assertEqual(package.findtext(".//dc:language", namespaces=ns), "ckb")
                 self.assertEqual(package.findtext(".//dc:creator", namespaces=ns), "Example Author")
+                self.assertEqual([credit.text for credit in package.findall(".//dc:creator", ns)],
+                                 ["Example Author", "Second Author"])
+                self.assertEqual([credit.text for credit in package.findall(".//dc:contributor", ns)],
+                                 ["Example Translator", "Example Editor"])
+                self.assertEqual(package.findtext(".//dc:publisher", namespaces=ns), "Example Press")
+                self.assertEqual([role.text for role in package.findall(".//opf:meta[@property='role']", ns)],
+                                 ["aut", "aut", "trl", "edt"])
                 self.assertEqual(package.findtext(".//dc:date", namespaces=ns), "2001")
                 self.assertEqual(package.findtext(".//dc:description", namespaces=ns), NOTE)
                 self.assertEqual(package.find("opf:spine", ns).get("page-progression-direction"), "rtl")

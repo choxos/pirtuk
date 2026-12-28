@@ -12,7 +12,9 @@ import sys
 import tempfile
 import zlib
 from pathlib import Path
+from credits import book_credits, split_pages
 from make_epub import write_epub
+from stamps import clean_page, reviewed_stamps
 
 ROOT = Path(__file__).resolve().parent
 ASSETS = (
@@ -20,13 +22,13 @@ ASSETS = (
     "style.css", "manifest.webmanifest", "vazirmatn.woff2", "OFL.txt",
 )
 SOURCE = {
-    "LICENSE", "README.md", "build.py", "make_epub.py", "rights.tsv", "blocked.tsv", "tests/test_build.py",
+    "LICENSE", "README.md", "build.py", "make_epub.py", "rights.tsv", "blocked.tsv", "tests/test_build.py", "tests/test_credits.py",
+    "credits.py", "credits.tsv", "credits-overrides.tsv", "stamps.py", "stamps.tsv",
     "web/index.html", "web/404.html", "web/sw.js", "web/guide.json",
     *(f"web/{name}" for name in ASSETS),
 }
 FIELDS = ["id", "basis", "evidence", "author", "year"]
 BOOK_ID = re.compile(r"[0-9]{15,24}")
-PAGE = re.compile(r"(?m)^[ \t]*===[ \t]*page[ \t]+(\d+)[ \t]*===[ \t]*$")
 MAX_SITE_BYTES = 900_000_000
 OLD_NAME = "kurdi" + "pedia"
 LEGACY_REFERENCE = re.compile(
@@ -146,26 +148,18 @@ def parse_blocks(body):
     return blocks
 
 
-def parse_ocr(text):
+def parse_ocr(text, stamps=None, record=None):
     sections = []
-    parts = PAGE.split(text.lstrip("\ufeff").replace("\r\n", "\n"))
-    if len(parts) == 1 or parts[0].strip():
-        raise ValueError("OCR must begin with a numbered page marker")
-    previous = 0
-    for number, body in zip(parts[1::2], parts[2::2]):
-        page = int(number)
-        if page <= previous:
-            raise ValueError("OCR page numbers must increase")
-        if re.search(r"(?im)^\s*===\s*page\b", body):
-            raise ValueError("Invalid OCR page marker")
-        previous = page
+    for page, body in split_pages(text).items():
+        if stamps is not None:
+            body = clean_page(body, stamps, lambda label, line, fragment: record(page, label, line, fragment))
         sections.append({"anchor": f"page-{page}", "page": page, "paragraphs": parse_blocks(body)})
     if not any(section["paragraphs"] for section in sections):
         raise ValueError("OCR has no readable text")
     return sections
 
 
-def select_ocr(root, catalog_ids, blocked, report):
+def select_ocr(root, catalog_ids, blocked, report, *, stamps=None, removal=None):
     if not root.is_dir():
         raise ValueError("OCR input directory is unavailable")
     root = root.resolve()
@@ -190,18 +184,23 @@ def select_ocr(root, catalog_ids, blocked, report):
                 if path.is_symlink() or not path.resolve().is_relative_to(root):
                     raise ValueError("input escapes the OCR directory")
                 start = path.stat()
-                sections = parse_ocr(path.read_text(encoding="utf-8-sig"))
+                events = []
+                sections = parse_ocr(path.read_text(encoding="utf-8-sig"), stamps,
+                                     lambda *event: events.append(event))
                 end = path.stat()
                 if (start.st_size, start.st_mtime_ns, start.st_ino) != (end.st_size, end.st_mtime_ns, end.st_ino):
                     raise ValueError("file changed during build")
-                valid.append((path, sections))
+                valid.append((path, sections, events))
             except (UnicodeError, ValueError, OSError) as error:
                 reason = error.strerror if isinstance(error, OSError) else str(error)
                 report(path.relative_to(root), reason)
-        if valid and all(sections == valid[0][1] for _, sections in valid):
+        if valid and all(sections == valid[0][1] for _, sections, _ in valid):
+            if removal:
+                for event in valid[0][2]:
+                    removal(ident, *event)
             yield ident, valid[0][1]
         else:
-            for path, _ in valid:
+            for path, _, _ in valid:
                 report(path.relative_to(root), "conflicting finished OCR copies")
 
 
@@ -347,7 +346,7 @@ def write_icon(path, size, maskable=False):
                      + chunk(b"IDAT", zlib.compress(pixels, 9)) + chunk(b"IEND", b""))
 
 
-def build(manifests, output, ocr_root=None, *, project=ROOT):
+def build(manifests, output, ocr_root=None, *, project=ROOT, removal=None):
     if output.is_symlink() or output.parent.resolve() != output.absolute().parent:
         raise ValueError("Use an output path without symlinks")
     output = output.resolve()
@@ -358,16 +357,19 @@ def build(manifests, output, ocr_root=None, *, project=ROOT):
     check_source(project, output)
     rights = read_rights(project / "rights.tsv")
     blocked = read_blocked(project / "blocked.tsv")
+    credits = book_credits(project)
+    stamps = reviewed_stamps(project / "stamps.tsv")
     books, categories = catalog(manifests)
     guide = json.loads((project / "web/guide.json").read_text())
     by_id = {book["id"]: book for book in books}
     held = held_pdfs(manifests)
     for book in books:
+        book.update(credits.get(book["id"], {}))
         details = rights.get(book["id"], {})
         for field in ("author", "year"):
             if value := details.get(field):
                 if value != "unknown" and (clean := LEGACY_REFERENCE.sub("", value).strip()):
-                    book[field] = clean
+                    book["authors" if field == "author" else field] = [clean] if field == "author" else clean
     skipped = 0
 
     def report(path, reason):
@@ -388,7 +390,7 @@ def build(manifests, output, ocr_root=None, *, project=ROOT):
         epub_sizes = [write_epub(stage / "epub/guide.epub", guide_book, guide["sections"])]
         readable = set()
         if ocr_root:
-            for ident, sections in select_ocr(ocr_root, by_id.keys(), blocked, report):
+            for ident, sections in select_ocr(ocr_root, by_id.keys(), blocked, report, stamps=stamps, removal=removal):
                 size = write_epub(stage / f"epub/{ident}.epub", by_id[ident], sections, transcription=True)
                 epub_sizes.append(size)
                 readable.add(ident)
@@ -465,9 +467,24 @@ def main():
     parser.add_argument("manifests", type=Path, nargs="+")
     parser.add_argument("--ocr-root", type=Path)
     parser.add_argument("--output", type=Path, default=ROOT / "docs")
+    parser.add_argument("--cleaning-report", type=Path)
     args = parser.parse_args()
     try:
-        readable, pending, omitted, sizes, total, skipped = build(args.manifests, args.output, args.ocr_root)
+        events = []
+        report_path = args.cleaning_report.resolve() if args.cleaning_report else None
+        if report_path and (report_path.is_relative_to(ROOT) or report_path.is_relative_to(args.output.resolve())
+                            or args.ocr_root and report_path.is_relative_to(args.ocr_root.resolve())):
+            raise ValueError("Keep the cleaning report outside the site, source and OCR directories")
+        def removal(ident, page, label, line, fragment):
+            events.append((ident, page, label, line, fragment))
+        readable, pending, omitted, sizes, total, skipped = build(
+            args.manifests, args.output, args.ocr_root, removal=removal if report_path else None)
+        if report_path:
+            report_path.parent.mkdir(parents=True, exist_ok=True)
+            with report_path.open("w", encoding="utf-8", newline="") as stream:
+                writer = csv.writer(stream, delimiter="\t", lineterminator="\n")
+                writer.writerow(["id", "page", "kind", "original_line", "removed_fragment"])
+                writer.writerows(events)
     except (OSError, ValueError, TypeError, KeyError, csv.Error) as error:
         parser.exit(1, f"Build stopped: {error}\n")
     print(f"Readable: {readable:,} books plus the guide. In preparation: {pending:,}. Left out: {omitted:,}.")
