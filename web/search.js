@@ -18,11 +18,11 @@ self.onmessage = async ({ data }) => {
     index ??= load().catch(error => { index = null; throw error; });
     const books = await index;
     if (active !== data.request) return;
-    if (previous?.key !== data.query) {
+    if (previous?.key !== data.query || previous?.readable !== data.readable) {
       const words = normalize(data.query).split(" ").filter(Boolean);
-      const results = words.length ? books
-        .filter(([, title]) => words.every(word => title.includes(word))).map(([book]) => book) : [];
-      previous = { key: data.query, results };
+      const results = books.filter(([book, title]) => (!data.readable || book.read)
+        && words.every(word => title.includes(word))).map(([book]) => book);
+      previous = { key: data.query, readable: data.readable, results };
     }
     const count = previous.results.length;
     const start = (data.page - 1) * data.limit;

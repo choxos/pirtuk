@@ -1,5 +1,5 @@
 import {
-  BASE, bookURL, numbers, getState, update, today, fetchJSON, downloaded, downloadBook,
+  BASE, bookURL, epubPath, numbers, getState, update, today, fetchJSON, readBook, downloaded, downloadBook,
   offlineBooks, getEPUB, listEPUBs, saveEPUB, removeEPUB, backup, restore, privateID,
 } from "./storage.js";
 
@@ -10,6 +10,8 @@ const dialog = document.querySelector("#dialog");
 const localURL = id => BASE + "?view=library&local=" + id;
 const errorText = "زانیارییەکان بەردەست نین. دووبارە هەوڵ بدەرەوە.";
 const size = 36;
+const readyTitle = "کتێبە ئامادەکانی خوێندنەوە";
+const readyFilter = "تەنها کتێبە ئامادەکان";
 let homeData;
 let noticeTimer;
 let nextField = 0;
@@ -136,6 +138,13 @@ function card(book, labels) {
   const title = node("span", "card-title", numbers(book.title));
   title.dir = "auto";
   a.append(cover(book, labels), title);
+  if (book.read || privateID.test(book.id)) {
+    const badge = node("span", "readable-mark", "ئامادەی خوێندنەوە");
+    badge.prepend(icon("book"));
+    a.append(badge);
+  } else if (book.pending) {
+    a.append(node("span", "pending-mark", "دەق لە ئامادەکردندایە"));
+  }
   a.title = numbers(book.title);
   return a;
 }
@@ -148,8 +157,9 @@ function labels(home) {
   return Object.fromEntries([...(home?.shelves || []).map(shelf => [shelf.id, shelf.label]), ["epub", "EPUB"]]);
 }
 function readCount(count) { return numbers(count) + " کتێب"; }
-function listURL(id, page = 1) {
+function listURL(id, page = 1, filtered = false) {
   return BASE + "?view=all" + (id === "all" ? "" : "&category=" + encodeURIComponent(id))
+    + (filtered && id !== "readable" ? "&readable=1" : "")
     + (page > 1 ? "&page=" + page : "");
 }
 function shelf(title, items, id, count, names) {
@@ -175,7 +185,8 @@ function home(data) {
   copy.append(node("h1", "", "کتێبخانەی پەرتووک"), node("p", "", "کتێب بە سۆرانی بدۆزەوە و بیخوێنەوە."),
     link("ڕێنمای پەرتووک", bookURL("guide"), "button", "book"));
   hero.append(art, copy, cover(data.guide, names));
-  main.append(hero, shelf("تازەترین زیادکراوەکان", data.newest, "newest", data.count - 1, names));
+  main.append(hero, shelf(readyTitle, data.ready, "readable", data.readyCounts.readable, names),
+    shelf("تازەترین زیادکراوەکان", data.newest, "newest", data.count - 1, names));
   for (const group of data.shelves) main.append(shelf(group.label, group.books, group.id, group.count, names));
 }
 function paginator(page, count, activate, url) {
@@ -198,25 +209,61 @@ function paginator(page, count, activate, url) {
 async function all(data) {
   const group = data.shelves.find(shelf => shelf.id === query.get("category"));
   const newest = query.get("category") === "newest";
-  const id = newest ? "newest" : group?.id || "all";
-  const count = newest ? data.count - 1 : group?.count || data.count;
+  const ready = query.get("category") === "readable";
+  const filtered = query.get("readable") === "1";
+  const id = ready ? "readable" : newest ? "newest" : group?.id || "all";
+  const count = ready || filtered ? data.readyCounts[id] : newest ? data.count - 1 : group?.count || data.count;
   const rawPage = parseInt(query.get("page"), 10) || 1;
   const page = Math.max(1, Math.min(Math.ceil(count / size), rawPage));
   const picker = node("select");
-  for (const [value, title] of [["all", "هەموو کتێبەکان"], ["newest", "تازەترین زیادکراوەکان"],
+  for (const [value, title] of [["all", "هەموو کتێبەکان"], ["readable", readyTitle], ["newest", "تازەترین زیادکراوەکان"],
     ...data.shelves.map(shelf => [shelf.id, shelf.label])]) {
     const option = node("option", "", title);
     option.value = value;
     picker.append(option);
   }
   picker.value = id;
-  picker.onchange = () => { location.href = listURL(picker.value); };
+  picker.onchange = () => { location.href = listURL(picker.value, 1, filtered); };
   const header = node("div", "heading-row");
-  header.append(node("h1", "", group?.label || (newest ? "تازەترین زیادکراوەکان" : "هەموو کتێبەکان")),
-    field("بابەت", picker));
+  const filters = node("div", "actions");
+  filters.append(field("بابەت", picker));
+  if (!ready) {
+    const toggle = readableCheckbox(filtered, checked => { location.href = listURL(id, 1, checked); });
+    filters.append(toggle.wrapper);
+  }
+  header.append(node("h1", "", ready ? readyTitle : group?.label || (newest ? "تازەترین زیادکراوەکان" : "هەموو کتێبەکان")),
+    filters);
   main.append(header, node("p", "count", readCount(count)));
-  const items = await fetchJSON("data/list/" + id + "/" + page + ".json");
-  main.append(grid(items, labels(data)), paginator(page, count, null, number => listURL(id, number)));
+  if (!count) return;
+  const prefix = filtered && !ready ? id + "/readable" : id;
+  const folder = "data/list/" + prefix + "/";
+  const shards = await fetchJSON(folder + "pages.json");
+  const first = (page - 1) * size;
+  const last = first + size;
+  let start = 0;
+  const pieces = [];
+  for (const [shard, length] of shards) {
+    const end = start + length;
+    if (end > first && start < last) {
+      const from = Math.max(0, first - start);
+      const to = Math.min(length, last - start);
+      pieces.push(fetchJSON(folder + shard + ".json").then(items => items.slice(from, to)));
+    }
+    if (end >= last) break;
+    start = end;
+  }
+  const items = (await Promise.all(pieces)).flat();
+  main.append(grid(items, labels(data)), paginator(page, count, null, number => listURL(id, number, filtered)));
+}
+
+function readableCheckbox(checked, change) {
+  const input = node("input");
+  input.type = "checkbox";
+  input.checked = checked;
+  input.onchange = () => change(input.checked);
+  const wrapper = field(readyFilter, input);
+  wrapper.classList.add("filter-check");
+  return { input, wrapper };
 }
 
 function search(data) {
@@ -230,7 +277,11 @@ function search(data) {
   const status = node("p", "count", "ناونیشانێک بنووسە.");
   status.setAttribute("role", "status");
   const results = node("div");
-  main.append(wrapper, status, results);
+  const toggle = readableCheckbox(false, () => {
+    clearTimeout(timer);
+    send(1);
+  });
+  main.append(wrapper, toggle.wrapper, status, results);
   let worker, timer;
   let request = 0;
   let page = 1;
@@ -238,7 +289,7 @@ function search(data) {
   function send(number, restoreFocus = false) {
     page = number;
     focusPage = restoreFocus;
-    if (!input.value.trim()) {
+    if (!input.value.trim() && !toggle.input.checked) {
       request++;
       status.textContent = "ناونیشانێک بنووسە.";
       results.replaceChildren();
@@ -257,7 +308,7 @@ function search(data) {
       if (focusPage) results.querySelector(".card")?.focus();
     };
     status.textContent = "لە گەڕاندایە…";
-    worker.postMessage({ request: ++request, query: input.value.trim(), page, limit: size });
+    worker.postMessage({ request: ++request, query: input.value.trim(), readable: toggle.input.checked, page, limit: size });
   }
   input.addEventListener("input", () => {
     request++;
@@ -411,16 +462,24 @@ async function sheet(book, data) {
   if (book.author && book.author !== "unknown") copy.append(node("p", "muted", numbers(book.author)));
   if (book.year && book.year !== "unknown") copy.append(node("p", "muted", numbers(book.year)));
   if (book.description) copy.append(node("p", "", book.description));
-  if (!isPrivate && book.id !== "guide") copy.append(node("p", "muted", "سەرچاوە: کوردیپیدیا"));
+  if (book.read && book.id !== "guide") copy.append(node("p", "muted",
+    "دەقەکە بە مۆڵەت بڵاو کراوەتەوە. بە ئامێر لەسەر وێنەی پەڕەکان نووسراوەتەوە و لەوانەیە هەڵەی تێدا بێت."));
+  if (!book.read && !isPrivate) copy.append(node("p", "muted", "دەق لە ئامادەکردندایە"));
   body.append(cover(book, names), copy);
   const actions = node("div", "actions sheet-actions");
   if (book.read || isPrivate) {
     const href = isPrivate ? localURL(book.id) + "&read=1" : bookURL(book.id) + "?read=1";
     const progress = getState().books[book.id]?.progress;
     actions.append(link(progress ? "بەردەوام بە لە خوێندنەوە" : "خوێندنەوە", href, "button primary", "book"));
-  } else actions.append(link("لە کوردیپیدیا بیخوێنەوە", book.link, "button primary", "book"));
-  if (book.read && book.link) actions.append(link("کوردیپیدیا", book.link, "button"));
-  if (!isPrivate) actions.append(button("هاوبەشکردن", () => share(book), "button", "share"));
+  }
+  if (book.read) {
+    const download = link("داگرتنی EPUB", epubPath(book.id), "button", "download");
+    const safe = book.title.replace(/[\u0000-\u001f\u007f/\\:*?"<>|]/g, " ").trim();
+    const filename = [...safe].slice(0, 115).join("").replace(/[. ]+$/g, "");
+    download.download = (filename || "پەرتووک") + ".epub";
+    actions.append(download);
+    actions.append(button("هاوبەشکردن", () => share(book), "button", "share"));
+  }
   if (book.read && "caches" in window) {
     let saved = await downloaded(book.id).catch(() => false);
     const download = button("", async () => {
@@ -450,7 +509,8 @@ async function sheet(book, data) {
       }, "button primary"));
     showDialog("سڕینەوەی EPUB", content);
   }, "button"));
-  panel.append(body, actions);
+  panel.append(body);
+  if (actions.childElementCount) panel.append(actions);
   main.append(panel);
 }
 document.querySelector("#preferences").append(icon("settings"));
@@ -483,8 +543,10 @@ async function start() {
   if (privateID.test(local)) book = await getEPUB(local);
   if (book) {
     if (query.get("read") === "1" && (book.read || book.sections)) {
-      const { startReader } = await import("./reader.js");
-      await startReader(main, book, book.sections || await fetchJSON("text/" + book.id + ".json"));
+      const [{ startReader }, sections] = await Promise.all([
+        import("./reader.js"), book.sections || readBook(book.id),
+      ]);
+      await startReader(main, book, sections);
     } else await sheet(book, await fetchJSON("data/home.json").catch(() => null));
     return;
   }

@@ -80,16 +80,21 @@ export async function fetchJSON(path) {
   if (!response.ok) throw new Error("Data unavailable");
   return response.json();
 }
+export const epubPath = id => BASE + "epub/" + id + ".epub";
+export async function readBook(id) {
+  const [response, { openEPUB }] = await Promise.all([fetch(epubPath(id)), import("./epub.js")]);
+  if (!response.ok) throw new Error("Book unavailable");
+  return (await openEPUB(await response.blob(), id)).sections;
+}
 export async function downloaded(id) {
   if (!("caches" in window)) return false;
-  return Boolean(await (await caches.open(DOWNLOADS)).match(BASE + "text/" + id + ".json"));
+  return Boolean(await (await caches.open(DOWNLOADS)).match(epubPath(id)));
 }
 export async function downloadBook(book, remove) {
   const cache = await caches.open(DOWNLOADS);
-  const paths = [bookURL(book.id), BASE + "text/" + book.id + ".json"];
+  const paths = [bookURL(book.id), epubPath(book.id)];
   if (remove) {
-    await cache.delete(paths[1]);
-    await cache.delete(paths[0]);
+    for (const path of paths) await cache.delete(path);
   } else {
     await cache.addAll(paths.map(path => new Request(path, { cache: "reload" })));
   }
@@ -124,17 +129,37 @@ export const listEPUBs = () => epubTransaction("readonly", store => store.getAll
 export const saveEPUB = epub => epubTransaction("readwrite", store => store.put(epub));
 export const removeEPUB = id => epubTransaction("readwrite", store => store.delete(id));
 
-export function validateEPUB(item) {
-  if (typeof item?.id !== "string" || !privateID.test(item.id) || !Array.isArray(item.sections)
+export function validateEPUB(item, published = false) {
+  const validID = published ? /^(guide|[0-9]{15,24})$/ : privateID;
+  if (typeof item?.id !== "string" || !validID.test(item.id) || !Array.isArray(item.sections)
       || !item.sections.length || item.sections.length > 6000) throw new Error("Invalid EPUB data");
-  const title = plain(item.title, 500);
+  const title = plain(item.title, 1000);
   if (!title) throw new Error("EPUB has no title");
+  const anchors = new Set();
+  let hasText = false;
   const sections = item.sections.map((section, index) => {
-    if (!Array.isArray(section?.paragraphs) || section.paragraphs.length > 100000
-        || section.paragraphs.some(text => typeof text !== "string")) throw new Error("Invalid chapter");
-    return { anchor: "chapter-" + (index + 1), title: plain(section.title, 400), paragraphs: section.paragraphs };
+    if (!Array.isArray(section?.paragraphs) || section.paragraphs.length > 100000) throw new Error("Invalid chapter");
+    const paragraphs = section.paragraphs.map(block => {
+      if (typeof block === "string") {
+        hasText ||= Boolean(block.trim());
+        return block;
+      }
+      if (!Array.isArray(block?.rows) || block.rows.length > 10000 || !block.rows.length
+          || block.rows.some(row => !Array.isArray(row) || !row.length || row.length > 200
+            || row.some(cell => typeof cell !== "string"))) throw new Error("Invalid EPUB table");
+      hasText ||= block.rows.some(row => row.some(cell => cell.trim()));
+      return { header: block.header === true, rows: block.rows };
+    });
+    let anchor = plain(section.anchor, 110);
+    if (!/^[a-z0-9][a-z0-9._:-]*$/i.test(anchor) || anchors.has(anchor)) {
+      anchor = "chapter-" + (index + 1);
+      while (anchors.has(anchor)) anchor += "-";
+    }
+    anchors.add(anchor);
+    const page = Number.isSafeInteger(section.page) && section.page > 0 ? section.page : undefined;
+    return { anchor, title: plain(section.title, 400), page, paragraphs };
   });
-  if (!sections.some(section => section.paragraphs.some(text => text.trim()))) throw new Error("EPUB has no text");
+  if (!hasText) throw new Error("EPUB has no text");
   return { id: item.id, title, author: plain(item.author, 250), tags: ["epub"], sections };
 }
 export async function backup() {

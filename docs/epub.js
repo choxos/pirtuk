@@ -75,7 +75,7 @@ function xml(text) {
   const safe = text.replace(/<!DOCTYPE\s+[^>\[]+>/gi, "");
   if (/<!DOCTYPE|<!ENTITY/i.test(safe)) throw new Error("Unsupported document type");
   const normalized = safe.replace(/<\!\[CDATA\[[\s\S]*?\]\]>|&([a-z]+);/gi, (token, name) => (
-    !name || ["amp", "lt", "gt", "apos", "quot"].includes(name) ? token : entities[name] || "&amp;" + name + ";"
+    !name || ["amp", "lt", "gt", "apos", "quot"].includes(name) ? token : (Object.hasOwn(entities, name) ? entities[name] : "&amp;" + name + ";")
   ));
   const doc = new DOMParser().parseFromString(normalized, "application/xml");
   if (elements(doc, "parsererror").length) throw new Error("Invalid EPUB XML");
@@ -87,37 +87,97 @@ function entryPath(base, href) {
   if (url.origin !== "https://epub.invalid") throw new Error("External EPUB path");
   return decodeURIComponent(url.pathname.slice(1));
 }
-const block = new Set(["p", "h1", "h2", "h3", "h4", "h5", "h6", "li", "div", "section", "blockquote", "pre", "tr"]);
-const omit = new Set(["script", "style", "link", "img", "image", "svg", "math", "iframe", "object", "audio", "video", "template", "form", "noscript"]);
-function chapter(doc) {
-  const body = elements(doc, "body")[0];
-  if (!body) return null;
-  const paragraphs = [];
-  const heading = [...body.querySelectorAll("h1,h2,h3")].find(node => !node.closest("svg,template,script"));
+const block = new Set(["p", "h1", "h2", "h3", "h4", "h5", "h6", "li", "div", "section", "blockquote", "pre"]);
+const omit = new Set(["script", "style", "link", "img", "image", "svg", "math", "iframe", "object",
+  "embed", "audio", "video", "template", "form", "noscript"]);
+const marker = node => node.getAttributeNS("http://www.idpf.org/2007/ops", "type")?.split(/\s+/).includes("pagebreak")
+  || node.getAttribute("role") === "doc-pagebreak";
+const ignored = node => omit.has(node.localName.toLowerCase()) || node.hasAttribute("hidden");
+const normalize = (text, preserve) => (preserve ? text : text.replace(/[\t\r\n ]+/g, " ")).trim();
+function plainText(root) {
+  let text = "";
+  const nodes = [root];
+  while (nodes.length) {
+    const node = nodes.pop();
+    if (node.nodeType === 3 || node.nodeType === 4) text += node.nodeValue;
+    else if (node.nodeType === 1 && !ignored(node)) {
+      if (node.localName === "br") text += " ";
+      for (let child = node.lastChild; child; child = child.previousSibling) nodes.push(child);
+    }
+  }
+  return text;
+}
+function tableBlock(table, preserve) {
+  const rows = elements(table, "tr").filter(row => !ignored(row) && row.closest("table") === table)
+    .map(row => [...row.children].filter(cell => ["th", "td"].includes(cell.localName) && !ignored(cell)))
+    .filter(row => row.length);
+  return rows.length ? {
+    header: rows[0].every(cell => cell.localName === "th"),
+    rows: rows.map(row => row.map(cell => normalize(plainText(cell), preserve))),
+  } : null;
+}
+function chapter(scope, defaultTitle, preserve) {
+  const sections = [];
+  const heading = [...scope.querySelectorAll("h1,h2,h3")]
+    .find(node => !node.closest("svg,template,script,form,table,[hidden]"));
+  let current = { anchor: scope.id || "", title: normalize(heading ? plainText(heading) : defaultTitle, preserve), paragraphs: [] };
   let pending = "";
   function flush() {
-    const text = pending.replace(/[\t\r\n ]+/g, " ").trim();
-    if (text) paragraphs.push(text);
+    const text = normalize(pending, preserve);
+    if (text) current.paragraphs.push(text);
     pending = "";
   }
-  const nodes = [[body, false]];
+  function push() {
+    flush();
+    if (current.paragraphs.length || current.page) sections.push(current);
+  }
+  const nodes = [[scope, false]];
   while (nodes.length) {
     const [node, after] = nodes.pop();
     if (node.nodeType === 3 || node.nodeType === 4) {
       pending += node.nodeValue;
       continue;
     }
-    if (node.nodeType !== 1 || omit.has(node.localName.toLowerCase()) || node === heading || node.hasAttribute("hidden")) continue;
+    if (node.nodeType !== 1 || ignored(node) || node === heading) continue;
+    if (marker(node)) {
+      const label = node.getAttribute("aria-label") || node.getAttribute("title") || plainText(node);
+      const digit = char => String(char.charCodeAt(0) & 15);
+      const page = Number(label.trim().replace(/[٠-٩۰-۹]/g, digit));
+      if (pending.trim() || current.paragraphs.length || current.page) {
+        push();
+        current = { anchor: node.id || "", title: "", paragraphs: [] };
+      } else {
+        current.anchor ||= node.id || "";
+      }
+      if (Number.isSafeInteger(page) && page > 0) current.page = page;
+      else if (!current.title) current.title = label.trim();
+      continue;
+    }
+    if (node.localName === "table") {
+      flush();
+      const table = tableBlock(node, preserve);
+      if (table) current.paragraphs.push(table);
+      continue;
+    }
     if (block.has(node.localName) || node.localName === "br") flush();
     if (after) continue;
     nodes.push([node, true]);
     for (let child = node.lastChild; child; child = child.previousSibling) nodes.push([child, false]);
   }
-  flush();
-  const title = heading ? [...heading.childNodes].filter(node => node.nodeType === 3).map(node => node.nodeValue).join("").trim() : "";
-  return { title: title || elements(doc, "title")[0]?.textContent.trim() || "", paragraphs };
+  push();
+  return sections;
 }
-export async function openEPUB(file) {
+function spineSections(doc, preserve) {
+  const body = elements(doc, "body")[0];
+  if (!body) return [];
+  const ownSections = [...body.children].filter(node => node.localName === "section" && node.id);
+  const others = [...body.children].filter(node => !ownSections.includes(node));
+  if (ownSections.length && others.every(node => node.localName === "aside")) {
+    return ownSections.flatMap(section => chapter(section, "", preserve));
+  }
+  return chapter(body, elements(doc, "title")[0]?.textContent || "", preserve);
+}
+export async function openEPUB(file, publishedID = "") {
   if (!file.size || file.size > LIMIT) throw new Error("Unsupported EPUB size");
   const buffer = await file.arrayBuffer();
   const read = zipDirectory(buffer);
@@ -125,16 +185,16 @@ export async function openEPUB(file) {
   const container = xml(await read("META-INF/container.xml"));
   const root = entryPath("", elements(container, "rootfile")[0]?.getAttribute("full-path"));
   const pkg = xml(await read(root));
-  const title = elements(pkg, "title")[0]?.textContent.trim() || file.name.replace(/\.epub$/i, "");
+  const title = elements(pkg, "title")[0]?.textContent.trim() || (file.name || "").replace(/\.epub$/i, "");
   const author = elements(pkg, "creator")[0]?.textContent.trim() || "";
   const items = new Map(elements(pkg, "item").map(item => [item.getAttribute("id"), item]));
   const sections = [];
   for (const ref of elements(pkg, "itemref")) {
     const item = items.get(ref.getAttribute("idref"));
-    if (item?.getAttribute("media-type") !== "application/xhtml+xml") continue;
-    const section = chapter(xml(await read(entryPath(root, item.getAttribute("href")))));
-    if (section?.paragraphs.length) sections.push(section);
+    if (ref.getAttribute("linear") === "no" || item?.getAttribute("media-type") !== "application/xhtml+xml") continue;
+    sections.push(...spineSections(xml(await read(entryPath(root, item.getAttribute("href")))), Boolean(publishedID)));
   }
+  if (publishedID) return validateEPUB({ id: publishedID, title, author, sections }, true);
   const hash = new Uint8Array(await crypto.subtle.digest("SHA-256", buffer), 0, 16);
   const id = "epub-" + [...hash].map(byte => byte.toString(16).padStart(2, "0")).join("");
   return validateEPUB({ id, title, author, sections });
