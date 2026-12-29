@@ -127,7 +127,8 @@ def unique_keys(pairs):
 
 
 def validate_reply(reply, pages):
-    data = json.loads(reply, object_pairs_hook=unique_keys)
+    # Replies may fence or repeat the object; read the first complete one.
+    data, _ = json.JSONDecoder(object_pairs_hook=unique_keys).raw_decode(reply[max(reply.find("{"), 0):])
     if not isinstance(data, dict) or set(data) != set(FIELDS[1:]):
         raise ValueError("Unexpected response fields")
     accepted = {}

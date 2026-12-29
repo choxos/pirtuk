@@ -24,6 +24,10 @@ class CreditsTests(unittest.TestCase):
         self.assertEqual(len(rejected), 2)
         with self.assertRaises(ValueError):
             validate_reply(json.dumps({**RESPONSE, "publisher": "غير مطبوع"}), {1: ""})
+        fenced = "```json\n" + json.dumps(RESPONSE) + "\n```\n"
+        self.assertEqual(validate_reply(fenced * 2, {1: "عەلی كه‌ریم"}), validate_reply(json.dumps(RESPONSE), {1: "عەلی كه‌ریم"}))
+        with self.assertRaises(ValueError):
+            validate_reply("no object", {1: ""})
         response = {**RESPONSE, "year": {"value": "2011", "page": 1}}
         accepted, _ = validate_reply(json.dumps(response), {1: "٢٧١١ کوردی ٢٠١١ زایینی"})
         self.assertEqual(accepted["year"][0]["value"], "2011")
