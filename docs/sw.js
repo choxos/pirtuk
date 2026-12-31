@@ -1,6 +1,6 @@
 const BASE = "/pirtuk/";
 const PREFIX = "pirtuk-shell-";
-const SHELL = PREFIX + "dc995be9f6886d6f";
+const SHELL = PREFIX + "a1c9ed987ee822b3";
 const DOWNLOADS = "pirtuk-books-v1";
 const CORE = [
   "", "app.js", "reader.js", "storage.js", "epub.js", "search.js", "theme.js",
