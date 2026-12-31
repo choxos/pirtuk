@@ -7,6 +7,7 @@ from unittest.mock import patch
 from build import parse_ocr
 from credits import (FIELDS, book_credits, chosen_pages, collect, read_credits,
                      validate_reply, write_credits)
+from letters import fix_page, read_words
 from stamps import reviewed_stamps
 
 ID = "1234567890123456"
@@ -85,6 +86,16 @@ class CreditsTests(unittest.TestCase):
         self.assertEqual(sections[0]["paragraphs"],
                          ["بارودۆخ نووسین لە هەواڵنامەی کتێب بڵاوکرایەوە.", "Source: https://www.example.com/reference."])
         self.assertTrue(all(event[0] == 1 for event in removals))
+
+    def test_vowel_letters_are_restored_only_where_needed(self):
+        page = ("ههموو کتێبهکان له بهرههمی ئهو نووسهرهن\nهه\u200cڵبژاردنی ڕۆژه\u200cکه\u200c\n"
+                "المصادر: دراسة في هذه الجامعة، وزارة الفلاحه")
+        fixed = ("هەموو کتێبەکان لە بەرهەمی ئەو نووسەرەن\nهەڵبژاردنی ڕۆژەکە\n"
+                 "المصادر: دراسة في هذه الجامعة، وزارة الفلاحه")
+        self.assertEqual(fix_page(page, read_words()), fixed)
+        self.assertEqual(fix_page(fixed, read_words()), fixed)
+        good = "شاهۆ و عبدالله لە مەهابادەوە هاتن و لەگەڵ کەریم دەستیان بە کارەکە کردەوە"
+        self.assertEqual(fix_page(good, read_words()), good)
 
 
 if __name__ == "__main__":

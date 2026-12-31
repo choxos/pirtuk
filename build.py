@@ -13,6 +13,7 @@ import tempfile
 import zlib
 from pathlib import Path
 from credits import book_credits, split_pages
+from letters import fix_page, read_words
 from make_epub import write_epub
 from stamps import clean_page, reviewed_stamps
 
@@ -23,7 +24,7 @@ ASSETS = (
 )
 SOURCE = {
     "LICENSE", "README.md", "build.py", "make_epub.py", "rights.tsv", "blocked.tsv", "tests/test_build.py", "tests/test_credits.py",
-    "credits.py", "credits.tsv", "credits-overrides.tsv", "stamps.py", "stamps.tsv",
+    "credits.py", "credits.tsv", "credits-overrides.tsv", "stamps.py", "stamps.tsv", "letters.py", "letters.txt",
     "web/index.html", "web/404.html", "web/sw.js", "web/guide.json",
     *(f"web/{name}" for name in ASSETS),
 }
@@ -150,10 +151,11 @@ def parse_blocks(body):
 
 def parse_ocr(text, stamps=None, record=None):
     sections = []
+    words = read_words()
     for page, body in split_pages(text).items():
         if stamps is not None:
             body = clean_page(body, stamps, lambda label, line, fragment: record(page, label, line, fragment))
-        sections.append({"anchor": f"page-{page}", "page": page, "paragraphs": parse_blocks(body)})
+        sections.append({"anchor": f"page-{page}", "page": page, "paragraphs": parse_blocks(fix_page(body, words))})
     if not any(section["paragraphs"] for section in sections):
         raise ValueError("OCR has no readable text")
     return sections

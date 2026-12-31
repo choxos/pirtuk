@@ -33,4 +33,6 @@ python3 -B credits.py path/to/ocr/sorani --command "$PIRTUK_CREDITS_COMMAND" --m
 
 Review each result against its cited page. Only names present on the cited pages are accepted. The command stops when the shared quota is reached. Use `--workers 2` to run two calls at a time.
 
+Some transcriptions use the letter `ه` where the page prints the vowel `ە`. The build and the credits step correct this on affected pages. `letters.txt` lists the words that the spelling rule in `letters.py` does not predict.
+
 `stamps.tsv` contains reviewed scan marks. The build removes matching lines and distinct edge fragments. It also excludes a reviewed standalone sharing card. Pass `--cleaning-report` with an output path outside the repository to log removals by book and page.

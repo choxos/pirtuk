@@ -13,6 +13,8 @@ import tempfile
 import threading
 import unicodedata
 
+from letters import fix_page, read_words
+
 ROOT = Path(__file__).resolve().parent
 FIELDS = ["id", "authors", "translators", "editors", "publisher", "year"]
 PEOPLE = FIELDS[1:4]
@@ -257,7 +259,8 @@ def collect(ocr, ledger, overrides, report, command, model, workers):
             copies.add(source)
         if len(copies) != 1:
             raise ValueError("Conflicting OCR copies")
-        pages = chosen_pages(copies.pop())
+        words = read_words()
+        pages = {page: fix_page(text, words) for page, text in chosen_pages(copies.pop()).items()}
         reply = call_model(command, model, pages, report.parent, stop)
         return None if reply is None else validate_reply(reply, pages)
 
